@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Stickman Run</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #f0f4f8;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+        #gameCanvas {
+            display: block;
+            background: linear-gradient(to bottom, #87CEEB 0%, #E0F6FF 100%);
+        }
+        .ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: none;
+        }
+        .clickable {
+            pointer-events: auto;
+        }
+        @keyframes float {
+            0% { transform: translateY(0px); }
+            50% { transform: translateY(-10px); }
+            100% { transform: translateY(0px); }
+        }
+        .float-anim {
+            animation: float 3s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Start Screen -->
+    <div id="startScreen" class="ui-overlay">
+        <div class="bg-white/80 backdrop-blur-md p-8 rounded-3xl shadow-2xl text-center clickable max-w-sm mx-4">
+            <h1 class="text-4xl font-bold text-slate-800 mb-4">Stickman Run</h1>
+            <p class="text-slate-600 mb-6">Tap, Click, or Space to Jump.<br>Avoid obstacles and collect coins!</p>
+            <button onclick="startGame()" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-8 rounded-full transition-transform active:scale-95 shadow-lg">
+                START GAME
+            </button>
+        </div>
+    </div>
+
+    <!-- HUD -->
+    <div id="hud" class="absolute top-4 left-4 right-4 flex justify-between items-start pointer-events-none hidden">
+        <div class="bg-white/50 backdrop-blur-sm p-3 rounded-2xl shadow-sm border border-white/50">
+            <div class="text-xs uppercase tracking-widest text-slate-500 font-bold">Score</div>
+            <div id="scoreVal" class="text-2xl font-black text-slate-800">0</div>
+        </div>
+        <div class="bg-white/50 backdrop-blur-sm p-3 rounded-2xl shadow-sm border border-white/50 text-right">
+            <div class="text-xs uppercase tracking-widest text-slate-500 font-bold">High Score</div>
+            <div id="highScoreVal" class="text-2xl font-black text-slate-800">0</div>
+        </div>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="gameOverScreen" class="ui-overlay hidden">
+        <div class="bg-white/90 backdrop-blur-md p-8 rounded-3xl shadow-2xl text-center clickable max-w-sm mx-4">
+            <h2 class="text-3xl font-bold text-red-500 mb-2">CRASHED!</h2>
+            <div class="mb-6">
+                <p class="text-slate-500 text-sm uppercase tracking-widest font-bold">Final Score</p>
+                <p id="finalScore" class="text-5xl font-black text-slate-800">0</p>
+            </div>
+            <button onclick="startGame()" class="bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 px-8 rounded-full transition-transform active:scale-95 shadow-lg">
+                TRY AGAIN
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const hud = document.getElementById('hud');
+        const scoreVal = document.getElementById('scoreVal');
+        const highScoreVal = document.getElementById('highScoreVal');
+        const finalScoreVal = document.getElementById('finalScore');
+
+        // Game State
+        let gameState = 'START';
+        let score = 0;
+        let highScore = localStorage.getItem('stickmanHighScore') || 0;
+        let gameSpeed = 5;
+        let frameCount = 0;
+        highScoreVal.innerText = highScore;
+
+        // Player Config
+        const player = {
+            x: 100,
+            y: 0,
+            width: 40,
+            height: 60,
+            dy: 0,
+            jumpForce: -15,
+            gravity: 0.8,
+            grounded: false,
+            animFrame: 0,
+            color: '#334155'
+        };
+
+        // World Config
+        let obstacles = [];
+        let coins = [];
+        let clouds = [];
+        let floorHeight = 100;
+
+        function init() {
+            resize();
+            window.addEventListener('resize', resize);
+            window.addEventListener('keydown', handleInput);
+            window.addEventListener('mousedown', handleInput);
+            window.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                handleInput();
+            });
+            
+            // Generate initial clouds
+            for(let i=0; i<5; i++) {
+                clouds.push({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * (canvas.height / 2),
+                    speed: 0.5 + Math.random(),
+                    size: 30 + Math.random() * 50
+                });
+            }
+            
+            gameLoop();
+        }
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            player.y = canvas.height - floorHeight - player.height;
+        }
+
+        function handleInput(e) {
+            if (e && e.code && e.code !== 'Space') return;
+            
+            if (gameState === 'PLAYING' && player.grounded) {
+                player.dy = player.jumpForce;
+                player.grounded = false;
+            }
+        }
+
+        function startGame() {
+            gameState = 'PLAYING';
+            score = 0;
+            gameSpeed = 6;
+            obstacles = [];
+            coins = [];
+            player.y = canvas.height - floorHeight - player.height;
+            player.dy = 0;
+            
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            hud.classList.remove('hidden');
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER';
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('stickmanHighScore', highScore);
+                highScoreVal.innerText = highScore;
+            }
+            finalScoreVal.innerText = Math.floor(score);
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        function drawStickman(x, y, frame) {
+            ctx.strokeStyle = player.color;
+            ctx.lineWidth = 4;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            const walkCycle = Math.sin(frame * 0.2);
+            const walkCycleOffset = Math.cos(frame * 0.2);
+
+            // Head
+            ctx.beginPath();
+            ctx.arc(x + 20, y + 10, 8, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Body
+            ctx.beginPath();
+            ctx.moveTo(x + 20, y + 18);
+            ctx.lineTo(x + 20, y + 40);
+            ctx.stroke();
+
+            if (!player.grounded) {
+                // Jumping Pose
+                // Arms
+                ctx.beginPath();
+                ctx.moveTo(x + 20, y + 25);
+                ctx.lineTo(x + 5, y + 15);
+                ctx.moveTo(x + 20, y + 25);
+                ctx.lineTo(x + 35, y + 15);
+                ctx.stroke();
+                // Legs
+                ctx.beginPath();
+                ctx.moveTo(x + 20, y + 40);
+                ctx.lineTo(x + 10, y + 55);
+                ctx.moveTo(x + 20, y + 40);
+                ctx.lineTo(x + 30, y + 50);
+                ctx.stroke();
+            } else {
+                // Running Pose
+                // Arms
+                ctx.beginPath();
+                ctx.moveTo(x + 20, y + 25);
+                ctx.lineTo(x + 20 + walkCycle * 15, y + 35); // Arm 1
+                ctx.moveTo(x + 20, y + 25);
+                ctx.lineTo(x + 20 - walkCycle * 15, y + 35); // Arm 2
+                ctx.stroke();
+                
+                // Legs
+                ctx.beginPath();
+                ctx.moveTo(x + 20, y + 40);
+                ctx.lineTo(x + 20 + walkCycle * 20, y + 60); // Leg 1
+                ctx.moveTo(x + 20, y + 40);
+                ctx.lineTo(x + 20 - walkCycle * 20, y + 60); // Leg 2
+                ctx.stroke();
+            }
+        }
+
+        function update() {
+            if (gameState !== 'PLAYING') return;
+
+            frameCount++;
+            score += 0.1;
+            scoreVal.innerText = Math.floor(score);
+            
+            // Increase speed slightly over time
+            gameSpeed += 0.001;
+
+            // Physics
+            player.dy += player.gravity;
+            player.y += player.dy;
+
+            const groundY = canvas.height - floorHeight - player.height;
+            if (player.y > groundY) {
+                player.y = groundY;
+                player.dy = 0;
+                player.grounded = true;
+            }
+
+            // Clouds
+            clouds.forEach(c => {
+                c.x -= c.speed;
+                if(c.x + c.size < 0) c.x = canvas.width + 50;
+            });
+
+            // Obstacles
+            if (frameCount % Math.max(60, Math.floor(120 - gameSpeed * 2)) === 0) {
+                const type = Math.random() > 0.7 ? 'tall' : 'small';
+                obstacles.push({
+                    x: canvas.width,
+                    y: canvas.height - floorHeight - (type === 'tall' ? 60 : 30),
+                    w: 30,
+                    h: type === 'tall' ? 60 : 30,
+                    color: '#ef4444'
+                });
+            }
+
+            obstacles.forEach((obs, index) => {
+                obs.x -= gameSpeed;
+                
+                // Collision
+                if (
+                    player.x + 10 < obs.x + obs.w &&
+                    player.x + player.width - 10 > obs.x &&
+                    player.y + 10 < obs.y + obs.h &&
+                    player.y + player.height > obs.y
+                ) {
+                    gameOver();
+                }
+
+                if (obs.x + obs.w < 0) obstacles.splice(index, 1);
+            });
+
+            // Coins
+            if (frameCount % 80 === 0) {
+                coins.push({
+                    x: canvas.width,
+                    y: canvas.height - floorHeight - 50 - Math.random() * 100,
+                    r: 10,
+                    collected: false
+                });
+            }
+
+            coins.forEach((coin, index) => {
+                coin.x -= gameSpeed;
+                
+                // Collect
+                const dist = Math.hypot((player.x + 20) - coin.x, (player.y + 30) - coin.y);
+                if (dist < 30) {
+                    score += 5;
+                    coins.splice(index, 1);
+                }
+
+                if (coin.x + 20 < 0) coins.splice(index, 1);
+            });
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Clouds
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+            clouds.forEach(c => {
+                ctx.beginPath();
+                ctx.arc(c.x, c.y, c.size * 0.6, 0, Math.PI * 2);
+                ctx.arc(c.x + c.size * 0.4, c.y + c.size * 0.1, c.size * 0.4, 0, Math.PI * 2);
+                ctx.arc(c.x - c.size * 0.4, c.y + c.size * 0.1, c.size * 0.4, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Draw Background Hills
+            ctx.fillStyle = '#A7D9A7';
+            ctx.beginPath();
+            ctx.moveTo(0, canvas.height);
+            ctx.quadraticCurveTo(canvas.width * 0.25, canvas.height - 150, canvas.width * 0.5, canvas.height - 100);
+            ctx.quadraticCurveTo(canvas.width * 0.75, canvas.height - 180, canvas.width, canvas.height - 80);
+            ctx.lineTo(canvas.width, canvas.height);
+            ctx.fill();
+
+            // Draw Floor
+            ctx.fillStyle = '#64748b';
+            ctx.fillRect(0, canvas.height - floorHeight, canvas.width, floorHeight);
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(0, canvas.height - floorHeight, canvas.width, 10);
+
+            // Draw Coins
+            ctx.fillStyle = '#fbbf24';
+            ctx.strokeStyle = '#d97706';
+            ctx.lineWidth = 2;
+            coins.forEach(coin => {
+                ctx.beginPath();
+                ctx.arc(coin.x, coin.y, coin.r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+                // Shine
+                ctx.fillStyle = 'white';
+                ctx.beginPath();
+                ctx.arc(coin.x - 3, coin.y - 3, 2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#fbbf24';
+            });
+
+            // Draw Obstacles
+            obstacles.forEach(obs => {
+                ctx.fillStyle = obs.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = 'rgba(0,0,0,0.2)';
+                
+                // Draw as a spiky rock or block
+                ctx.beginPath();
+                ctx.roundRect(obs.x, obs.y, obs.w, obs.h, 5);
+                ctx.fill();
+                
+                // Detail lines
+                ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(obs.x + 5, obs.y + 5);
+                ctx.lineTo(obs.x + obs.w - 5, obs.y + obs.h - 5);
+                ctx.stroke();
+                
+                ctx.shadowBlur = 0;
+            });
+
+            // Draw Stickman
+            drawStickman(player.x, player.y, frameCount);
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
